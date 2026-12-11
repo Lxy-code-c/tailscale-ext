@@ -5,6 +5,7 @@ package conn25
 
 import (
 	"net/netip"
+	"sync"
 	"testing"
 
 	"tailscale.com/net/packet"
@@ -12,6 +13,7 @@ import (
 	"tailscale.com/tailcfg/peercap"
 	"tailscale.com/types/appctype"
 	"tailscale.com/types/ipproto"
+	"tailscale.com/util/coalescedop"
 )
 
 // grantFor builds the peer capability map a peer holds for app.
@@ -261,6 +263,157 @@ func TestConnectorRefreshGrantsConcurrentReregistration(t *testing.T) {
 				tt.port, got, want)
 		}
 	}
+}
+
+// TestOnPolicyChangeConcurrentChange checks that a packet filter change
+// arriving while a refresh is in flight leaves the newer grant stored, not the
+// one it superseded.
+//
+// The hook fires a goroutine per filter change, so without serialization a
+// refresh that read the old filter can apply after one that read the new one,
+// restoring permissions the new filter had narrowed and leaving them in place
+// until the next change or the mapping's expiry.
+func TestOnPolicyChangeConcurrentChange(t *testing.T) {
+	const appName = "app"
+
+	peerIP := netip.MustParseAddr("100.64.0.1")
+	peerNode := (&tailcfg.Node{ID: 1, Addresses: []netip.Prefix{netip.PrefixFrom(peerIP, 32)}}).View()
+	transitIP := netip.MustParseAddr("192.0.2.1")
+
+	c := newTestConnectorWithMapping(t, appName, peerNode, transitIP, []tailcfg.RawMessage{`"tcp:80"`, `"tcp:443"`})
+
+	reading := make(chan struct{}) // closed once the first refresh has read the grant it will apply
+	release := make(chan struct{}) // closed to let the first refresh get on with applying it
+
+	g := &fakeGrants{caps: grantFor(appName, `"tcp:80"`, `"tcp:443"`)}
+	g.onCall = func(call int) {
+		if call == 1 {
+			close(reading)
+			<-release
+		}
+	}
+	e := newTestExtension(t, c, g)
+
+	e.onPolicyChange()
+	<-reading
+
+	// The filter changes, narrowing the grant, and fires its own refresh while
+	// the first is still parked holding the reading it supersedes.
+	g.set(grantFor(appName, `"tcp:443"`))
+	e.onPolicyChange()
+
+	close(release)
+	e.grantRefresh.Wait()
+
+	for _, tt := range []struct {
+		port uint16
+		want bool
+	}{
+		{443, true},
+		{80, false}, // from the superseded reading, which must not be what was stored last
+	} {
+		want := wantVerdict(tt.want)
+		if got := verdictFor(c, ipproto.TCP, peerIP, transitIP, tt.port); got != want {
+			t.Errorf("realIPForTransitIPConnection(:%d) = %v, want %v; a refresh that read the old filter applied last",
+				tt.port, got, want)
+		}
+	}
+}
+
+// TestOnPolicyChangeCoalesces checks that changes arriving while a refresh is
+// in flight cost one further refresh between them rather than one each. The
+// filter changes on every peer addition on a large tailnet, and each refresh
+// takes the lock the datapath needs for every inbound packet.
+func TestOnPolicyChangeCoalesces(t *testing.T) {
+	const appName = "app"
+
+	peerIP := netip.MustParseAddr("100.64.0.1")
+	peerNode := (&tailcfg.Node{ID: 1, Addresses: []netip.Prefix{netip.PrefixFrom(peerIP, 32)}}).View()
+	transitIP := netip.MustParseAddr("192.0.2.1")
+
+	c := newTestConnectorWithMapping(t, appName, peerNode, transitIP, []tailcfg.RawMessage{`"tcp:443"`})
+
+	reading := make(chan struct{})
+	release := make(chan struct{})
+
+	g := &fakeGrants{caps: grantFor(appName, `"tcp:443"`)}
+	g.onCall = func(call int) {
+		if call == 1 {
+			close(reading)
+			<-release
+		}
+	}
+
+	e := newTestExtension(t, c, g)
+
+	e.onPolicyChange()
+	<-reading
+
+	for range 5 {
+		e.onPolicyChange()
+	}
+
+	close(release)
+	e.grantRefresh.Wait()
+
+	// One peer means one capability lookup per refresh, so the call count is
+	// the refresh count: the parked one, plus the one owed for all five
+	// changes.
+	if got := g.callCount(); got != 2 {
+		t.Errorf("peerCaps called %d times, want 2; the changes arriving mid-refresh should coalesce into a single further refresh", got)
+	}
+}
+
+// newTestExtension returns an [extension] serving c, with the grants g gives
+// standing in for the ones the packet filter currently gives each peer.
+func newTestExtension(t *testing.T, c *Conn25, g *fakeGrants) *extension {
+	t.Helper()
+	e := &extension{
+		conn25: c,
+		host:   &testHost{nb: &testNodeBackend{peerCaps: g.peerCaps}},
+	}
+	e.grantRefresh = coalescedop.New(e.refreshGrants)
+	return e
+}
+
+// fakeGrants stands in for the grants the packet filter currently gives a
+// peer, so that a test can change them the way a filter change would and have
+// the next refresh pass read the new value.
+type fakeGrants struct {
+	// onCall, if non-nil, is called after each lookup has read the grants and
+	// before it returns them, with the 1-based number of that lookup. It runs
+	// without mu held, so it may call back in.
+	onCall func(call int)
+
+	mu    sync.Mutex
+	caps  tailcfg.PeerCapMap
+	calls int
+}
+
+// set replaces the grants every subsequent lookup will read.
+func (f *fakeGrants) set(caps tailcfg.PeerCapMap) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.caps = caps
+}
+
+// callCount reports how many lookups have been made.
+func (f *fakeGrants) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// peerCaps is the [connector.refreshGrants] capability lookup.
+func (f *fakeGrants) peerCaps(netip.Addr) tailcfg.PeerCapMap {
+	f.mu.Lock()
+	f.calls++
+	call, caps := f.calls, f.caps
+	f.mu.Unlock()
+	if f.onCall != nil {
+		f.onCall(call)
+	}
+	return caps
 }
 
 // newTestConn25 returns a configured [Conn25] serving apps, with a v4 transit pool of 192.0.2.0/24.

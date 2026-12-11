@@ -45,6 +45,7 @@ import (
 	"tailscale.com/types/logger"
 	"tailscale.com/types/views"
 	"tailscale.com/util/clientmetric"
+	"tailscale.com/util/coalescedop"
 	"tailscale.com/util/dnsname"
 	"tailscale.com/util/mak"
 	"tailscale.com/util/set"
@@ -82,10 +83,12 @@ func init() {
 		return
 	}
 	ipnext.RegisterExtension(featureName, func(logf logger.Logf, sb ipnext.SafeBackend) (ipnext.Extension, error) {
-		return &extension{
+		e := &extension{
 			conn25:  newConn25(logger.WithPrefix(logf, "conn25: ")),
 			backend: sb,
-		}, nil
+		}
+		e.grantRefresh = coalescedop.New(e.refreshGrants)
+		return e, nil
 	})
 	ipnlocal.RegisterPeerAPIHandler("/v0/connector/transit-ip", handleConnectorTransitIP)
 	ipnlocal.HookReplyToDNSQueries.Add(handleHookReplyToDNSQueries)
@@ -121,6 +124,10 @@ type extension struct {
 	conn25                *Conn25            // safe for concurrent access and only set at creation
 	backend               ipnext.SafeBackend // safe for concurrent access and only set at creation
 	clearAllDatapathFlows func()             // safe for concurrent access and only set at creation
+	// grantRefresh calls refreshGrants, serializing and coalescing the calls
+	// the policy change hook makes. Safe for concurrent access and only set at
+	// creation. See [extension.onPolicyChange].
+	grantRefresh *coalescedop.CoalescedOp
 
 	host      ipnext.Host             // set in Init, read-only after
 	ctxCancel context.CancelCauseFunc // cancels sendLoop goroutine
@@ -492,7 +499,28 @@ func (e *extension) onSelfChange(selfNode tailcfg.NodeView) {
 // onPolicyChange implements the [ipnext.Hooks.OnPolicyChange] hook, bringing
 // the grants stored with the connector's transit IP mappings back in line with
 // the packet filter the peer capabilities are now derived from.
+//
+// The refresh runs through [coalescedop.CoalescedOp], so refreshes never
+// overlap. The hook fires a goroutine per packet filter change, and two
+// refreshes running at once could have the one that read the older filter
+// store its grants last, restoring permissions the newer filter had narrowed
+// or revoked and leaving them in place until the next change or the mapping's
+// hourly expiry. A change arriving while a refresh is in flight instead has
+// one further refresh made once it finishes, which both preserves the
+// ordering and coalesces a burst of changes, as netmap churn on a large
+// tailnet produces, into a single further pass rather than one per change.
 func (e *extension) onPolicyChange() {
+	e.grantRefresh.Do()
+}
+
+// refreshGrants re-reads the grants the connector has stored, under the
+// capabilities the current packet filter gives each peer.
+//
+// It is called only by [extension.grantRefresh], which serializes it; see
+// [extension.onPolicyChange]. The node backend is read per call rather than
+// captured, so a refresh owed to a change that arrived mid-pass reads the
+// grants of whichever node is current when it runs.
+func (e *extension) refreshGrants() {
 	if !e.conn25.isConfigured() {
 		return
 	}

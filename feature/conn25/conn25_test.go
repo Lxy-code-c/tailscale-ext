@@ -1816,6 +1816,14 @@ type testNodeBackend struct {
 	peers       []tailcfg.NodeView
 	peerAPIURLs map[tailcfg.NodeID]string // a peer missing from the map has no peerAPI
 	self        tailcfg.NodeView
+	peerCaps    func(netip.Addr) tailcfg.PeerCapMap // nil means no peer has any capability
+}
+
+func (nb *testNodeBackend) PeerCaps(src netip.Addr) tailcfg.PeerCapMap {
+	if nb.peerCaps == nil {
+		return nil
+	}
+	return nb.peerCaps(src)
 }
 
 func (nb *testNodeBackend) AppendMatchingPeers(base []tailcfg.NodeView, pred func(tailcfg.NodeView) bool) []tailcfg.NodeView {
