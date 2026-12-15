@@ -30,6 +30,12 @@ export TNEXT_AGENT_TOKEN="同一个值"
 
 命令是固定二进制 + 固定参数，用户输入不进入命令。除这三个词外一律 422。
 
+## 权限
+
+- Linux 的 `systemctl poweroff/reboot/suspend` 通常需要 root；可用 systemd 服务以 root 运行，或配置精确的 sudo 规则。
+- Windows 用当前用户执行 `shutdown.exe`，需有相应关机权限。
+- macOS 的 `osascript` 可能弹出自动化授权，首次需允许。
+
 ## 鉴权
 
 - `Authorization: Bearer <token>`，常量时间比较。
