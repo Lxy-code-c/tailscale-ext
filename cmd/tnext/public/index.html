@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tailscale Ext · 源码级扩展</title>
+<meta name="description" content="Tailscale 风格的 Tailnet 设备控制台：真实读取 tailscale status，附端口雷达、拓扑、延迟与告警。">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css?v=5">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">T</div>
+      <div><div class="brand-name">tail<span>ext</span></div><div class="brand-sub">真实 Tailscale · 源码扩展</div></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="machines"><span class="ico">▤</span>Machines <b id="navCount">0</b></button>
+      <button class="nav-item" data-view="services"><span class="ico">◈</span>服务雷达</button>
+      <button class="nav-item" data-view="files"><span class="ico">▤</span>文件</button>
+      <button class="nav-item" data-view="topology"><span class="ico">⌘</span>拓扑</button>
+      <button class="nav-item" data-view="activity"><span class="ico">≡</span>活动</button>
+      <button class="nav-item" data-view="settings"><span class="ico">⚙</span>设置</button>
+    </nav>
+    <div class="side-foot">
+      <div class="source-pill" id="sourcePill"><i></i><span>连接中…</span></div>
+      <div class="side-note">基于 tailscale.com/tsnet 源码<br>远程桌面走 tailnet 直连</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumbs"><span id="crumbRoot">Machines</span><span class="slash">/</span><strong id="crumbSub">全部设备</strong></div>
+      <div class="top-actions">
+        <button class="icon-btn menu-btn" id="menuBtn" title="打开导航">☰</button>
+        <label class="search"><span>⌕</span><input id="search" placeholder="搜索机器、IP、标签…" autocomplete="off"></label>
+        <button class="icon-btn" id="themeBtn" title="切换主题">◐</button>
+        <button class="btn ghost" id="exportBtn">导出 JSON</button>
+        <button class="btn primary" id="refreshBtn">刷新</button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner hidden"></div>
+
+    <section class="view active" id="view-machines">
+      <div class="page-head">
+        <div><h1>Machines</h1><p class="lead">你的 tailnet 里有哪些机器、是否在线、走直连还是 DERP 中继。</p></div>
+        <div class="seg" id="stateSeg"><button class="on" data-state="all">全部</button><button data-state="online">在线</button><button data-state="offline">离线</button></div>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="card table-card">
+        <div class="table-tools">
+          <div class="chips" id="osChips"></div>
+          <div class="tool-right"><span id="listCount" class="muted"></span>
+            <select id="sortSel"><option value="name">按名称</option><option value="last">按最近在线</option><option value="traffic">按流量</option><option value="risk">按风险</option></select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="devices">
+            <thead><tr><th class="check"><input type="checkbox" id="allCheck" aria-label="全选"></th><th>Machine</th><th>Owner</th><th>IP</th><th>OS</th><th>Connection</th><th>Last seen</th><th>Status</th></tr></thead>
+            <tbody id="deviceRows"><tr><td colspan="8"><div class="skeleton"></div></td></tr></tbody>
+          </table>
+        </div>
+        <div class="table-foot"><span id="footInfo">—</span><span class="muted">数据每次刷新重新读取 tailscale status</span></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-services">
+      <div class="page-head"><div><h1>服务雷达</h1><p class="lead">对指定设备做 TCP 端口探测，只允许 Tailscale/私有网段与白名单端口。</p></div></div>
+      <div class="card">
+        <div class="scan-bar">
+          <label>目标设备<select id="scanDevice"></select></label>
+          <div class="quick" id="quickPorts">
+            <button data-set="common">常用 6 个</button><button data-set="web">Web</button><button data-set="remote">远程管理</button><button data-set="all">全部白名单</button>
+          </div>
+          <button class="btn primary" id="scanBtn">开始探测</button>
+        </div>
+        <div class="port-grid" id="portGrid"></div>
+        <div class="scan-status" id="scanStatus">选择设备与端口后开始。探测只发起 TCP 连接，不发 SYN、不抓包。</div>
+        <div id="scanResults"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-files">
+      <div class="page-head"><div><h1>文件</h1><p class="lead">只读浏览本机配置的白名单目录；不支持写入、上传或跟随符号链接。</p></div><span class="pill">只读 · 20 MB 上限</div>
+      <div class="card">
+        <div class="file-bar">
+          <label>根目录<select id="fileRoot"></select></label>
+          <button class="btn ghost sm" id="fileUp">上一级</button>
+          <span class="file-path" id="filePath">/</span>
+          <button class="btn ghost sm" id="fileRefresh">刷新</button>
+        </div>
+        <div class="table-wrap"><table class="devices files-table"><thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead><tbody id="fileRows"><tr><td colspan="4"><div class="skeleton"></div></td></tr></tbody></table></div>
+        <div class="table-foot"><span id="fileInfo">—</span><span class="muted">文件仅下载，不预览；路径逐段校验</span></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-topology">
+      <div class="page-head"><div><h1>Topology</h1><p class="lead">直连用实线，DERP 中继用虚线；点击节点查看设备详情。</p></div><div class="legend"><span><i class="dot direct"></i>直连</span><span><i class="dot relay"></i>DERP</span><span><i class="dot off"></i>离线</span></div></div>
+      <div class="card"><div id="topology" class="topology"></div></div>
+    </section>
+
+    <section class="view" id="view-activity">
+      <div class="page-head"><div><h1>活动</h1><p class="lead">本机记录：探测、备注与收藏操作，不写入 tailnet。</p></div></div>
+      <div class="card"><div id="activityList" class="timeline"></div></div>
+    </section>
+
+    <section class="view" id="view-settings">
+      <div class="page-head"><div><h1>设置</h1><p class="lead">数据源、安全边界与导出。</p></div></div>
+      <div class="settings-grid">
+        <div class="card pad"><h3>数据源</h3><div id="sourceDetail" class="kv"></div><p class="hint">直接读取本机 tailscaled 的 LocalAPI；<code>-tsnet</code> 模式使用 Tailscale 源码里的 tsnet 作为独立节点加入。没有演示数据。</p></div>
+        <div class="card pad"><h3>安全边界</h3><ul class="rules"><li>探测地址只能取自当前 tailnet 设备，不能手填任意 IP。</li><li>仅允许 100.64/10、10/8、172.16/12、192.168/16、fd7a:115c:a1e0::/48。</li><li>端口白名单，单次最多 12 个；每台设备 5 分钟最多 4 次。</li><li>不执行 shell，不调用 ping/nmap，不改路由与 ACL。</li></ul></div>
+        <div class="card pad"><h3>外观与数据</h3><div class="row"><button class="btn ghost" id="themeBtn2">切换亮/暗主题</button><button class="btn ghost" id="exportBtn2">导出 JSON</button></div><p class="hint">备注与收藏只存本机 <code>data/store.json</code>，不会上传。</p></div>
+        <div class="card pad"><h3>远程能力与限制</h3><p class="hint">VNC 由浏览器内嵌 noVNC 直连，RDP 生成原生 .rdp 文件交给 Windows；WoL 只能在同一二层局域网广播，跨网段需要目标侧有中继。</p></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="drawer-mask hidden" id="drawerMask"></div>
+<aside class="drawer hidden" id="drawer">
+  <div class="drawer-head"><div><div class="eyebrow">MACHINE</div><h2 id="dTitle">—</h2><div id="dSub" class="muted">—</div></div><button class="icon-btn" id="drawerClose">✕</button></div>
+  <div class="drawer-body">
+    <div id="dBadges" class="badges"></div>
+    <div class="kv" id="dKv"></div>
+    <div class="drawer-actions">
+      <button class="btn ghost" id="favBtn">☆ 收藏</button>
+      <button class="btn ghost" id="copyBtn">复制 IP</button>
+      <button class="btn primary" id="vncBtn">VNC 远程桌面</button>
+      <button class="btn ghost" id="rdpBtn">下载 RDP</button>
+      <button class="btn ghost" id="wolBtn">远程开机</button>
+      <button class="btn primary" id="drawerProbe">探测端口</button>
+    </div>
+    <div class="mini-scan hidden" id="wolBox">
+      <div class="mini-head"><b>Wake-on-LAN 远程开机</b><span class="muted">目标需支持网络唤醒</span></div>
+      <label class="wol-label">目标 MAC<input id="macInput" placeholder="AA:BB:CC:DD:EE:FF"></label>
+      <label class="wol-label">唤醒后等待端口<select id="wolPort"><option value="3389">3389 RDP</option><option value="5900">5900 VNC</option><option value="22">22 SSH</option></select></label>
+      <label class="wol-check"><input type="checkbox" id="wolWait" checked> 发送后等待目标上线（最长 60 秒）</label>
+      <button class="btn primary sm" id="wolSend">发送魔术包</button>
+      <div id="wolResult" class="muted tiny"></div>
+    </div>
+    <div class="mini-scan hidden" id="miniScan"><div class="mini-head"><b>端口探测</b><span id="miniIp" class="muted"></span></div><div id="miniPorts" class="port-grid small"></div><button class="btn primary sm" id="miniScanBtn">开始</button><div id="miniResult"></div></div>
+    <div class="notes"><label>本机备注 <span class="muted">仅保存在这台电脑</span></label><textarea id="noteBox" maxlength="500" placeholder="例如：这台是教室主机，周末关机"></textarea><div class="notes-foot"><span id="noteCount">0/500</span><button class="btn ghost sm" id="noteSave">保存备注</button></div></div>
+  </div>
+</aside>
+
+<div class="toast" id="toast"></div>
+<script type="module" src="app.js?v=6"></script>
+</body>
+</html>
