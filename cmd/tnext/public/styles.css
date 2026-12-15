@@ -193,3 +193,6 @@ input[type=checkbox]{accent-color:var(--brand)}
 .files-table a{color:var(--accent);text-decoration:none}.files-table a:hover{text-decoration:underline}
 .files-table .file-row{cursor:default}.files-table .file-row[data-dir="1"]{cursor:pointer}
 .pill{font-size:10.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 9px;background:var(--panel2)}
+
+.power-btn:hover{border-color:#d66;color:#d66}
+.power-hint{margin:-6px 0 14px;color:var(--dim)}

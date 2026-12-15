@@ -28,10 +28,12 @@ var (
 	token        = flag.String("token", "", "暴露到 tailnet 时的访问令牌，留空表示信任 tailnet")
 	secureCookie = flag.Bool("secure-cookie", false, "通过 HTTPS 反代访问时给令牌 Cookie 加 Secure")
 	filesFlag    = flag.String("files", "", "只读文件根目录，多个用逗号分隔；留空禁用文件浏览")
+	agentPort    = flag.Int("agent-port", 8088, "目标机 tnext-agent 的 HTTP 端口")
+	agentToken   = flag.String("agent-token", os.Getenv("TNEXT_AGENT_TOKEN"), "目标机 tnext-agent 的共享令牌；也可用环境变量 TNEXT_AGENT_TOKEN")
 	verFlag      = flag.Bool("version", false, "打印版本")
 )
 
-const appVersion = "1.0.0"
+const appVersion = "1.1.0"
 
 func main() {
 	flag.Parse()
@@ -77,7 +79,7 @@ func main() {
 				return
 			}
 			log.Printf("tailnet 控制台已开放：http://%s/（分配 IP 见 /api/overview）", *hostname)
-			if e := http.Serve(l, newServer(src, *token, *secureCookie, fileRoots).routes()); e != nil {
+			if e := http.Serve(l, newServer(src, *token, *secureCookie, fileRoots, *agentPort, *agentToken).routes()); e != nil {
 				log.Printf("tailnet serve: %v", e)
 			}
 		}()
@@ -95,12 +97,15 @@ func main() {
 		src = newLocalSource()
 	}
 
-	handler := newServer(src, *token, *secureCookie, fileRoots).routes()
+	handler := newServer(src, *token, *secureCookie, fileRoots, *agentPort, *agentToken).routes()
 	ln, err = net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatalf("监听 %s 失败：%v", *addr, err)
 	}
 	log.Printf("Tailscale Ext %s 本地控制台：http://%s/", appVersion, *addr)
+	if *agentToken == "" {
+		log.Printf("未配置 -agent-token：远程关机/重启/睡眠不可用（目标机需运行 tnext-agent）")
+	}
 	log.Printf("模式：%s；远程桌面通过 tailnet 直连，不需要公网端口。", mode)
 
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}

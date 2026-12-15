@@ -22,14 +22,16 @@ import (
 var publicFS embed.FS
 
 type Server struct {
-	source *Source
-	token  string
-	secure bool
-	files  []string
+	source     *Source
+	token      string
+	secure     bool
+	files      []string
+	agentPort  int
+	agentToken string
 }
 
-func newServer(src *Source, token string, secure bool, files []string) *Server {
-	return &Server{source: src, token: token, secure: secure, files: files}
+func newServer(src *Source, token string, secure bool, files []string, agentPort int, agentToken string) *Server {
+	return &Server{source: src, token: token, secure: secure, files: files, agentPort: agentPort, agentToken: agentToken}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -299,6 +301,42 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		}
 		addActivity("wol", dev.Name, fmt.Sprintf("发送魔术包 MAC=%s，等待端口 %d：%v", maskMAC(mac), port, reachable))
 		writeJSON(w, 200, map[string]any{"ok": true, "sent": true, "reachable": reachable, "waitedSeconds": secs, "port": port})
+	case "power":
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]any{"error": "方法不允许"})
+			return
+		}
+		var b struct {
+			Action string `json:"action"`
+		}
+		if err := readJSON(r, &b); err != nil {
+			writeJSON(w, 422, map[string]any{"error": "JSON 无效"})
+			return
+		}
+		if !validPowerAction(b.Action) {
+			writeJSON(w, 422, map[string]any{"error": "只支持 shutdown / reboot / sleep"})
+			return
+		}
+		ip := dev.IPv4
+		if ip == "" {
+			ip = dev.IPv6
+		}
+		if ip == "" {
+			writeJSON(w, 422, map[string]any{"error": "设备没有 IP"})
+			return
+		}
+		if s.agentToken == "" {
+			writeJSON(w, 501, map[string]any{"error": "未配置 -agent-token，无法调用目标机 tnext-agent"})
+			return
+		}
+		result, err := powerTarget(r.Context(), s.source.dial, ip, s.agentPort, s.agentToken, b.Action)
+		if err != nil {
+			addActivity("power", dev.Name, b.Action+" 失败："+err.Error())
+			writeJSON(w, 502, map[string]any{"error": err.Error()})
+			return
+		}
+		addActivity("power", dev.Name, b.Action+" 已下发")
+		writeJSON(w, 200, map[string]any{"ok": true, "action": b.Action, "result": result})
 	case "rdp":
 		ip := dev.IPv4
 		if ip == "" {

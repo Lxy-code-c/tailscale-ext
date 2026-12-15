@@ -36,7 +36,7 @@ func TestSafeJoinRejectsSymlink(t *testing.T) {
 }
 
 func TestFilesDisabled(t *testing.T) {
-	h := newServer(nil, "", false, nil).routes()
+	h := newServer(nil, "", false, nil, 8088, "").routes()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/files", nil))
 	if w.Code != 404 {
@@ -48,7 +48,7 @@ func TestFilesListAndDownload(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "docs"), 0o755)
 	os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644)
-	h := newServer(nil, "", false, []string{root}).routes()
+	h := newServer(nil, "", false, []string{root}, 8088, "").routes()
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/files?root=0&path=", nil))

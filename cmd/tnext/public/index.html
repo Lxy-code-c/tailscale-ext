@@ -6,7 +6,7 @@
 <title>Tailscale Ext · 源码级扩展</title>
 <meta name="description" content="Tailscale 风格的 Tailnet 设备控制台：真实读取 tailscale status，附端口雷达、拓扑、延迟与告警。">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <div class="app">
@@ -130,8 +130,12 @@
       <button class="btn primary" id="vncBtn">VNC 远程桌面</button>
       <button class="btn ghost" id="rdpBtn">下载 RDP</button>
       <button class="btn ghost" id="wolBtn">远程开机</button>
+      <button class="btn ghost power-btn" data-act="shutdown">关机</button>
+      <button class="btn ghost power-btn" data-act="reboot">重启</button>
+      <button class="btn ghost power-btn" data-act="sleep">睡眠</button>
       <button class="btn primary" id="drawerProbe">探测端口</button>
     </div>
+    <p class="hint power-hint">关机/重启/睡眠需要目标机先运行 <code>tnext-agent</code>，并在网关配置同一个 <code>-agent-token</code>。</p>
     <div class="mini-scan hidden" id="wolBox">
       <div class="mini-head"><b>Wake-on-LAN 远程开机</b><span class="muted">目标需支持网络唤醒</span></div>
       <label class="wol-label">目标 MAC<input id="macInput" placeholder="AA:BB:CC:DD:EE:FF"></label>
@@ -146,6 +150,6 @@
 </aside>
 
 <div class="toast" id="toast"></div>
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@ import (
 )
 
 func TestAuthGate(t *testing.T) {
-	h := newServer(nil, "s3cret", false, nil).routes()
+	h := newServer(nil, "s3cret", false, nil, 8088, "").routes()
 	// 无令牌
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
@@ -44,7 +44,7 @@ func TestAuthGate(t *testing.T) {
 }
 
 func TestNoTokenOpen(t *testing.T) {
-	h := newServer(nil, "", false, nil).routes()
+	h := newServer(nil, "", false, nil, 8088, "").routes()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
 	if w.Code != 200 {

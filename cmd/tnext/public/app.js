@@ -193,6 +193,18 @@ async function doProbe(deviceId, ports, target) {
   } finally { btn.disabled = false; btn.textContent = old; }
 }
 
+$$('.power-btn').forEach((b) => b.onclick = async () => {
+  if (!state.drawerId) return;
+  const d = state.data.devices.find((x) => x.id === state.drawerId);
+  const names = { shutdown: '关机', reboot: '重启', sleep: '睡眠' };
+  const name = names[b.dataset.act];
+  if (!confirm(`确定让 ${d?.name || '这台设备'} ${name}？需要目标机已运行 tnext-agent。`)) return;
+  b.disabled = true; const old = b.textContent; b.textContent = '下发中…';
+  try { await api(`/api/device/${encodeURIComponent(state.drawerId)}/power`, { method: 'POST', body: JSON.stringify({ action: b.dataset.act }) }); toast(`${name} 指令已下发`); }
+  catch (e) { toast(`${name} 失败：${e.message}`); }
+  finally { b.disabled = false; b.textContent = old; }
+});
+
 $('#drawerProbe').onclick = () => { $('#miniScan').classList.remove('hidden'); };
 $('#wolBtn').onclick = () => { $('#wolBox').classList.remove('hidden'); };
 $('#vncBtn').onclick = () => {
